@@ -44,6 +44,13 @@ def sub_class_num(df: pd.DataFrame):
     return np.select(conditions, choices, default=None)
 
 
+def goes_class_to_flux(classes: pd.Series) -> pd.Series:
+    """Convert GOES class strings to peak flux in W/m^2."""
+    if not classes.str.fullmatch(r"[ABCMX]\d+(\.\d+)?", na=False).all():
+        raise ValueError("GOES classes contain unexpected values.")
+    scales = {"A": 1e-8, "B": 1e-7, "C": 1e-6, "M": 1e-5, "X": 1e-4}
+    return classes.str[0].map(scales) * classes.str[1:].astype(float)
+
 def rolling_window(
     df_fl: pd.DataFrame,
     valid_input_df: bool,
@@ -95,6 +102,8 @@ def rolling_window(
 
     # Create sub-class column
     df_fl["sub_cls"] = sub_class_num(df_fl)
+    df_fl["peak_flux"] = goes_class_to_flux(df_fl["fl_goescls"])
+    thres_flux = goes_class_to_flux(pd.Series([thres_max])).iloc[0]
     result = []
     while window_start < stop:
         print(f"Processing, {window_start}")
@@ -103,7 +112,7 @@ def rolling_window(
             & (df_fl.event_starttime <= window_start + timedelta(**windowsize))
         ]
 
-        window_sorted = window.sort_values("fl_goescls", ascending=False)
+        window_sorted = window.sort_values("peak_flux", ascending=False)
         top_row = window_sorted.head(1)
 
         if not top_row.empty:
@@ -120,7 +129,7 @@ def rolling_window(
         else:
             ins = Maximum_index.fl_goescls
 
-            if ins >= thres_max:  # FQ and A class flares
+            if Maximum_index.peak_flux >= thres_flux:
                 target = 1
             else:
                 target = 0
